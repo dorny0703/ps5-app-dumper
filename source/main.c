@@ -175,9 +175,21 @@ int main(void)
     dumper_config_t cfg;
     cfg_snapshot(&cfg);
 
-    /* headless is what enable_webui = 0 asks for - auto_start alone is not */
-    if (!cfg.enable_webui)
+    /* headless is what enable_webui = 0 asks for - auto_start alone is not.
+       diag6: when decryption is on, force headless (unless the user opts out
+       with headless_for_decrypt=0). The ps5-self-pager swap window briefly
+       routes ALL vnode mmaps through self_pager; any HTTP request handled
+       by the web UI thread meanwhile hits a vnode fault with self_pager and
+       panics on 14.xx. geodox/ps5-dev-dumper, the only known-good 14.42
+       decryptor, avoids this by not running the server during decrypt. */
+    int force_hdls = whb_config_int("headless_for_decrypt", 1);
+    if (!cfg.enable_webui) {
         return run_headless(&cfg);
+    }
+    if (cfg.enable_decrypter && force_hdls) {
+        printf_notification("Decrypt isolation: running headless (14.xx crash fix).");
+        return run_headless(&cfg);
+    }
 
     if (cfg.auto_start)
         schedule_auto_dump(&cfg);

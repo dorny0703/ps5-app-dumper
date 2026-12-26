@@ -59,6 +59,14 @@ static const whb_cfg_key_t g_keys[] = {
                  "; WARNING: a wrong self_pager_slot crashes/reboots the console on decrypt.\n" },
     { .ini_name = "vnode_pager_slot", .web_name = "vnodePagerSlot", .type = WHB_CFG_INT,
       .lo = 0, .hi = 31, .def = 2 },
+    { .ini_name = "headless_for_decrypt", .web_name = "headlessForDecrypt", .type = WHB_CFG_BOOL, .def = 1,
+      .comment = "; === Decrypt isolation (14.40/14.42 crash fix) ===\n"
+                 "; 1 -> when enable_decrypter=1, force headless mode (no web UI) so\n"
+                 ";      no other thread can trigger a vnode mmap during the pager\n"
+                 ";      swap window, which panics PS5 on 14.xx (default; matches\n"
+                 ";      geodox/ps5-dev-dumper's single-threaded design that is\n"
+                 ";      the only known-good 14.42 SELF decryptor).\n"
+                 "; 0 -> keep web UI running during decrypt (LEGACY, crashes 14.xx).\n" },
     { .ini_name = "pager_hold_during_pagein", .web_name = "pagerHoldDuringPagein", .type = WHB_CFG_BOOL, .def = 0,
       .comment = "; pager_hold_during_pagein = 1 -> force segment page-in while the pager\n"
                  ";   table is still swapped (before restore). Try on 14.40/14.42 if the\n"
