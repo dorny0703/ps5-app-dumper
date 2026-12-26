@@ -445,7 +445,11 @@ int decrypt_self(int input_file_fd, char **out_data, uint64_t *out_size) {
                       (unsigned long)phdr->p_offset, (unsigned long)phdr->p_vaddr, (unsigned long)phdr->p_align);
         }
 
-        if (pager_hold_pagein) {
+        /* Read the flag straight from config here, NOT the init()-populated
+           static: init() only runs on the first mmap/copy, so at this point
+           on segment 0 the static is still its 0 initializer and the hold
+           branch would never be taken (diag3 ordering bug). */
+        if (whb_config_int("pager_hold_during_pagein", 0)) {
             int hrc = copy_self_segment_swapped(input_file_fd, phdr, i, (uint8_t *)out_buf + phdr->p_offset);
             if (hrc != 0) {
                 if (errno == ENOSYS) {
