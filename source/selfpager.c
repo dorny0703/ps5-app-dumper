@@ -283,15 +283,6 @@ void *mmap_self(void *addr, size_t len, int prot, int flags, int fd, off_t offse
     if (g_enable_logging && g_log_path[0]) {
         write_log(g_log_path, "[selfpager] mmap returned %p errno=%d", res, errno);
     }
-    if (pager_hold_pagein && res != MAP_FAILED) {
-        if (g_enable_logging && g_log_path[0]) {
-            write_log(g_log_path, "[selfpager] hold mode: mlock(0x%lx) while swapped...", (unsigned long)len);
-        }
-        int mlr = mlock(res, len);
-        if (g_enable_logging && g_log_path[0]) {
-            write_log(g_log_path, "[selfpager] hold mode: mlock rc=%d errno=%d", mlr, errno);
-        }
-    }
     // restore vnode pagerops
     kernel_setlong(pagertab_addr + (pagertab_vnodepagerops_index * 8), vnodepagerops_addr);
     if (g_enable_logging && g_log_path[0]) {
@@ -312,6 +303,54 @@ void *map_self_segment(int fd, Elf64_Phdr *phdr, int segment_index) {
         offset |= aligned_vaddr & (SUPERPAGE_SIZE - 1);
     }
     return mmap_self(NULL, phdr->p_filesz, PROT_READ, MAP_PRIVATE | MAP_ALIGNED(phdr->p_align), fd, offset);
+}
+
+/* Hold-mode decrypt (pager_hold_during_pagein=1): map the segment AND copy
+   it out while the pager table is still swapped to self_pager_ops, so the
+   read-faults that actually decrypt the pages go through self_pager, not the
+   restored vnode pager. On >=14.xx mlock does not materialise the pages
+   (returns 0 without faulting), and the later copy faults through the wrong
+   pager and crashes the console. Doing the copy inside the swapped window is
+   the original "decrypt on fault" path idlesauce relies on.
+   NOTE: while this runs, the GLOBAL vnode pager is swapped, so any other
+   process faulting a vnode page in this window would hit self_pager. Keep
+   the window as short as the copy itself. Returns 0 on success. */
+static int copy_self_segment_swapped(int fd, Elf64_Phdr *phdr, int segment_index, void *dst) {
+    int init_res = init();
+    if (init_res != 0) {
+        errno = init_res;
+        return init_res;
+    }
+
+    off_t offset = ((uint64_t)segment_index) << 32;
+    if (fwver >= 0x900) {
+        uint64_t aligned_vaddr = phdr->p_vaddr & ~(phdr->p_align - 1);
+        offset |= aligned_vaddr & (SUPERPAGE_SIZE - 1);
+    }
+
+    if (g_enable_logging && g_log_path[0]) {
+        write_log(g_log_path,
+                  "[selfpager] hold-copy: swap+mmap+copy while swapped (filesz=0x%lx off=0x%lx)",
+                  (unsigned long)phdr->p_filesz, (unsigned long)offset);
+    }
+
+    kernel_setlong(pagertab_addr + (pagertab_vnodepagerops_index * 8), selfpagerops_addr);
+    void *res = mmap(NULL, phdr->p_filesz, PROT_READ, MAP_PRIVATE | MAP_ALIGNED(phdr->p_align), fd, offset);
+    int rc;
+    if (res == MAP_FAILED) {
+        rc = -1;
+    } else {
+        /* the decrypting read-faults happen here, pager still swapped */
+        memcpy(dst, res, phdr->p_filesz);
+        munmap(res, phdr->p_filesz);
+        rc = 0;
+    }
+    kernel_setlong(pagertab_addr + (pagertab_vnodepagerops_index * 8), vnodepagerops_addr);
+
+    if (g_enable_logging && g_log_path[0]) {
+        write_log(g_log_path, "[selfpager] hold-copy: done rc=%d res=%p", rc, res);
+    }
+    return rc;
 }
 
 int decrypt_self(int input_file_fd, char **out_data, uint64_t *out_size) {
@@ -405,6 +444,29 @@ int decrypt_self(int input_file_fd, char **out_data, uint64_t *out_size) {
                       i, elf_header.e_phnum, phdr->p_type, (unsigned long)phdr->p_filesz,
                       (unsigned long)phdr->p_offset, (unsigned long)phdr->p_vaddr, (unsigned long)phdr->p_align);
         }
+
+        if (pager_hold_pagein) {
+            int hrc = copy_self_segment_swapped(input_file_fd, phdr, i, (uint8_t *)out_buf + phdr->p_offset);
+            if (hrc != 0) {
+                if (errno == ENOSYS) {
+                    if (g_enable_logging && g_log_path[0]) {
+                        write_log(g_log_path, "Unsupported firmware version\n");
+                    }
+                    munmap(out_buf, output_file_size);
+                    return DECRYPT_ERROR_UNSUPPORTED_FW;
+                }
+                if (g_enable_logging && g_log_path[0]) {
+                    write_log(g_log_path, "Failed hold-copy segment %d | errno: %d (%s)\n", i, errno, strerror(errno));
+                }
+                munmap(out_buf, output_file_size);
+                return DECRYPT_ERROR_INTERNAL;
+            }
+            if (g_enable_logging && g_log_path[0]) {
+                write_log(g_log_path, "[selfpager] seg %d: done (hold-copy)", i);
+            }
+            continue;
+        }
+
         void *mapped_segment = map_self_segment(input_file_fd, phdr, i);
         if (mapped_segment == MAP_FAILED) {
             if (errno == ENOSYS) {
