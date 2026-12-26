@@ -193,7 +193,22 @@ static int init() {
     case 0x1360:
       pagertab_addr = KERNEL_ADDRESS_DATA_BASE + 0xE03910;
       break;
-      
+
+    /* 14.00 - 14.42 share the same kernel data layout; pager table at
+       DATA_BASE + 0xE13E00 (slot 2 = vnode_pager_ops, slot 7 = self_pager_ops).
+       Offset from ps5-payload-dev/ftpsrv PR #41 (Pharaoh2k), statically
+       verified against decrypted 14.40/14.42 kernels; 14.42 confirmed working
+       on a live console via geodox/ps5-dev-dumper v1.0.2. */
+    case 0x1400:
+    case 0x1410:
+    case 0x1420:
+    case 0x1422:
+    case 0x1423:
+    case 0x1440:
+    case 0x1442:
+      pagertab_addr = KERNEL_ADDRESS_DATA_BASE + 0xE13E00;
+      break;
+
     default:
         return ENOSYS;
     }
