@@ -60,8 +60,11 @@ static intptr_t pagertab_addr = 0;
 static intptr_t vnodepagerops_addr = 0;
 static intptr_t selfpagerops_addr = 0;
 
-static const int pagertab_vnodepagerops_index = 2;
-static const int pagertab_selfpagerops_index = 7;
+/* defaults; overridable from config.ini (vnode_pager_slot / self_pager_slot)
+   so the real self-pager slot can be probed on firmwares where it is not
+   yet published (e.g. 14.40/14.42). */
+static int pagertab_vnodepagerops_index = 2;
+static int pagertab_selfpagerops_index = 7;
 
 static int init() {
     if (pagertab_addr != 0) {
@@ -195,10 +198,14 @@ static int init() {
       break;
 
     /* 14.00 - 14.42 share the same kernel data layout; pager table at
-       DATA_BASE + 0xE13E00 (slot 2 = vnode_pager_ops, slot 7 = self_pager_ops).
-       Offset from ps5-payload-dev/ftpsrv PR #41 (Pharaoh2k), statically
-       verified against decrypted 14.40/14.42 kernels; 14.42 confirmed working
-       on a live console via geodox/ps5-dev-dumper v1.0.2. */
+       DATA_BASE + 0xE13E00. Offset from ps5-payload-dev/ftpsrv PR #41
+       (Pharaoh2k), STATICALLY verified against decrypted 14.40/14.42 kernels.
+       NOT confirmed on a live console: the read-only pager-table check
+       "looks right" on both base PS5 and PS5 Pro (ps5upload #1337), but the
+       SELF-decrypt path (mmap via self_pager_ops) has been reported to CRASH
+       the console on 14.xx even with this address. Slots default to
+       2 = vnode_pager_ops, 7 = self_pager_ops but are now config-overridable
+       for probing, and the table is dumped read-only before any mmap. */
     case 0x1400:
     case 0x1410:
     case 0x1420:
@@ -212,8 +219,36 @@ static int init() {
     default:
         return ENOSYS;
     }
+
+    /* slot indices overridable from config.ini for on-console probing */
+    pagertab_vnodepagerops_index = whb_config_int("vnode_pager_slot", 2);
+    pagertab_selfpagerops_index  = whb_config_int("self_pager_slot", 7);
+
+    /* Read-only diagnostic: dump the whole pager table so the real
+       self-pager slot can be identified on firmwares where it is not yet
+       published. kernel_getlong only READS kernel memory; it never maps or
+       decrypts, so this part cannot crash the console. It is written and
+       flushed to the log BEFORE any mmap, so it survives even if the later
+       decrypt attempt reboots the machine. */
+    if (g_enable_logging && g_log_path[0]) {
+        write_log(g_log_path,
+                  "[selfpager] fw=0x%x pagertab=0x%lx vnode_slot=%d self_slot=%d",
+                  (unsigned)fwver, (unsigned long)pagertab_addr,
+                  pagertab_vnodepagerops_index, pagertab_selfpagerops_index);
+        for (int i = 0; i < 32; i++) {
+            intptr_t v = kernel_getlong(pagertab_addr + i * 8);
+            write_log(g_log_path, "[selfpager] pagertab[%2d] = 0x%lx", i, (unsigned long)v);
+        }
+    }
+
     vnodepagerops_addr = kernel_getlong(pagertab_addr + pagertab_vnodepagerops_index * 8);
     selfpagerops_addr = kernel_getlong(pagertab_addr + pagertab_selfpagerops_index * 8);
+
+    if (g_enable_logging && g_log_path[0]) {
+        write_log(g_log_path,
+                  "[selfpager] resolved vnodeops=0x%lx selfops=0x%lx",
+                  (unsigned long)vnodepagerops_addr, (unsigned long)selfpagerops_addr);
+    }
 
     return 0;
 }
@@ -225,9 +260,21 @@ void *mmap_self(void *addr, size_t len, int prot, int flags, int fd, off_t offse
         return MAP_FAILED;
     }
 
+    if (g_enable_logging && g_log_path[0]) {
+        write_log(g_log_path,
+                  "[selfpager] swap pagertab[%d]: 0x%lx -> selfops 0x%lx | len=0x%lx off=0x%lx",
+                  pagertab_vnodepagerops_index, (unsigned long)vnodepagerops_addr,
+                  (unsigned long)selfpagerops_addr, (unsigned long)len, (unsigned long)offset);
+    }
     // make vnode pagerops point to selfpagerops
     kernel_setlong(pagertab_addr + (pagertab_vnodepagerops_index * 8), selfpagerops_addr);
+    if (g_enable_logging && g_log_path[0]) {
+        write_log(g_log_path, "[selfpager] calling mmap() (kernel decrypt happens here)...");
+    }
     void *res = mmap(addr, len, prot, flags, fd, offset);
+    if (g_enable_logging && g_log_path[0]) {
+        write_log(g_log_path, "[selfpager] mmap returned %p errno=%d", res, errno);
+    }
     // restore vnode pagerops
     kernel_setlong(pagertab_addr + (pagertab_vnodepagerops_index * 8), vnodepagerops_addr);
     return res;

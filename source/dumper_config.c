@@ -50,6 +50,15 @@ static const whb_cfg_key_t g_keys[] = {
                  "; enable_elf2fself = 1 -> enable fself ELF files\n"
                  "; enable_elf2fself = 0 -> disable fself (default)\n" },
     WHB_CFG_STD_LOGGING,
+    { .ini_name = "self_pager_slot", .web_name = "selfPagerSlot", .type = WHB_CFG_INT,
+      .lo = 0, .hi = 31, .def = 7,
+      .comment = "; === SELF pager slot (14.40/14.42 decrypt probing) ===\n"
+                 "; self_pager_slot = 7  -> kernel pager-table slot holding self_pager_ops (default)\n"
+                 "; vnode_pager_slot = 2 -> slot holding vnode_pager_ops (default)\n"
+                 "; The dump log prints the whole pager table read-only at decrypt start.\n"
+                 "; WARNING: a wrong self_pager_slot crashes/reboots the console on decrypt.\n" },
+    { .ini_name = "vnode_pager_slot", .web_name = "vnodePagerSlot", .type = WHB_CFG_INT,
+      .lo = 0, .hi = 31, .def = 2 },
     { .ini_name = "split", .web_name = "split", .type = WHB_CFG_INT, .lo = 0, .hi = 3, .def = 3,
       .comment = "; === PS4 Split Mode ===\n"
                  "; 0 = no split (CUSAxxxxx/)\n"
