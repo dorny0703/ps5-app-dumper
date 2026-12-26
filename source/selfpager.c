@@ -336,12 +336,27 @@ static int copy_self_segment_swapped(int fd, Elf64_Phdr *phdr, int segment_index
 
     kernel_setlong(pagertab_addr + (pagertab_vnodepagerops_index * 8), selfpagerops_addr);
     void *res = mmap(NULL, phdr->p_filesz, PROT_READ, MAP_PRIVATE | MAP_ALIGNED(phdr->p_align), fd, offset);
+    if (g_enable_logging && g_log_path[0]) {
+        write_log(g_log_path, "[selfpager] hold-copy: mmap res=%p errno=%d; copying page-by-page", res, errno);
+    }
     int rc;
     if (res == MAP_FAILED) {
         rc = -1;
     } else {
-        /* the decrypting read-faults happen here, pager still swapped */
-        memcpy(dst, res, phdr->p_filesz);
+        /* copy page by page while swapped; the decrypting read-fault happens
+           on first touch of each page. The progress log pinpoints exactly how
+           far decryption gets before a crash (e.g. a superpage boundary). */
+        uint64_t total = phdr->p_filesz, done_off = 0, cnt = 0;
+        while (done_off < total) {
+            uint64_t n = total - done_off;
+            if (n > PAGE_SIZE) n = PAGE_SIZE;
+            memcpy((uint8_t *)dst + done_off, (uint8_t *)res + done_off, n);
+            done_off += n;
+            if (g_enable_logging && g_log_path[0] && ((cnt++ & 0xF) == 0)) {
+                write_log(g_log_path, "[selfpager] hold-copy: copied up to 0x%lx / 0x%lx",
+                          (unsigned long)done_off, (unsigned long)total);
+            }
+        }
         munmap(res, phdr->p_filesz);
         rc = 0;
     }
