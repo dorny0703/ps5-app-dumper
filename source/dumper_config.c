@@ -59,6 +59,10 @@ static const whb_cfg_key_t g_keys[] = {
                  "; WARNING: a wrong self_pager_slot crashes/reboots the console on decrypt.\n" },
     { .ini_name = "vnode_pager_slot", .web_name = "vnodePagerSlot", .type = WHB_CFG_INT,
       .lo = 0, .hi = 31, .def = 2 },
+    { .ini_name = "pager_hold_during_pagein", .web_name = "pagerHoldDuringPagein", .type = WHB_CFG_BOOL, .def = 0,
+      .comment = "; pager_hold_during_pagein = 1 -> force segment page-in while the pager\n"
+                 ";   table is still swapped (before restore). Try on 14.40/14.42 if the\n"
+                 ";   console crashes right after mmap during decrypt. Default 0.\n" },
     { .ini_name = "split", .web_name = "split", .type = WHB_CFG_INT, .lo = 0, .hi = 3, .def = 3,
       .comment = "; === PS4 Split Mode ===\n"
                  "; 0 = no split (CUSAxxxxx/)\n"

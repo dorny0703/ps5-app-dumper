@@ -66,6 +66,13 @@ static intptr_t selfpagerops_addr = 0;
 static int pagertab_vnodepagerops_index = 2;
 static int pagertab_selfpagerops_index = 7;
 
+/* When set (config.ini pager_hold_during_pagein=1), force the mapped
+   segment resident with mlock() WHILE the pager table is still swapped to
+   self_pager_ops, i.e. before restoring vnode_pager_ops. On >=14.xx the
+   lazy page-in appears to fault through the already-restored vnode pager
+   and crash; holding the swap across the fault tests that theory. */
+static int pager_hold_pagein = 0;
+
 static int init() {
     if (pagertab_addr != 0) {
         return 0;
@@ -223,6 +230,7 @@ static int init() {
     /* slot indices overridable from config.ini for on-console probing */
     pagertab_vnodepagerops_index = whb_config_int("vnode_pager_slot", 2);
     pagertab_selfpagerops_index  = whb_config_int("self_pager_slot", 7);
+    pager_hold_pagein            = whb_config_int("pager_hold_during_pagein", 0);
 
     /* Read-only diagnostic: dump the whole pager table so the real
        self-pager slot can be identified on firmwares where it is not yet
@@ -275,8 +283,20 @@ void *mmap_self(void *addr, size_t len, int prot, int flags, int fd, off_t offse
     if (g_enable_logging && g_log_path[0]) {
         write_log(g_log_path, "[selfpager] mmap returned %p errno=%d", res, errno);
     }
+    if (pager_hold_pagein && res != MAP_FAILED) {
+        if (g_enable_logging && g_log_path[0]) {
+            write_log(g_log_path, "[selfpager] hold mode: mlock(0x%lx) while swapped...", (unsigned long)len);
+        }
+        int mlr = mlock(res, len);
+        if (g_enable_logging && g_log_path[0]) {
+            write_log(g_log_path, "[selfpager] hold mode: mlock rc=%d errno=%d", mlr, errno);
+        }
+    }
     // restore vnode pagerops
     kernel_setlong(pagertab_addr + (pagertab_vnodepagerops_index * 8), vnodepagerops_addr);
+    if (g_enable_logging && g_log_path[0]) {
+        write_log(g_log_path, "[selfpager] restored pagertab[%d]", pagertab_vnodepagerops_index);
+    }
     return res;
 }
 
@@ -380,6 +400,11 @@ int decrypt_self(int input_file_fd, char **out_data, uint64_t *out_size) {
         if ((phdr->p_type != PT_LOAD && phdr->p_type != PT_SCE_DYNLIBDATA && phdr->p_type != PT_SCE_RELRO && phdr->p_type != PT_SCE_COMMENT) || phdr->p_filesz == 0) {
             continue;
         }
+        if (g_enable_logging && g_log_path[0]) {
+            write_log(g_log_path, "[selfpager] seg %d/%d: type=0x%x filesz=0x%lx off=0x%lx vaddr=0x%lx align=0x%lx",
+                      i, elf_header.e_phnum, phdr->p_type, (unsigned long)phdr->p_filesz,
+                      (unsigned long)phdr->p_offset, (unsigned long)phdr->p_vaddr, (unsigned long)phdr->p_align);
+        }
         void *mapped_segment = map_self_segment(input_file_fd, phdr, i);
         if (mapped_segment == MAP_FAILED) {
             if (errno == ENOSYS) {
@@ -396,6 +421,9 @@ int decrypt_self(int input_file_fd, char **out_data, uint64_t *out_size) {
             return DECRYPT_ERROR_INTERNAL;
         }
 
+        if (g_enable_logging && g_log_path[0]) {
+            write_log(g_log_path, "[selfpager] seg %d: mapped at %p, about to mlock (page-in)", i, mapped_segment);
+        }
         if (mlock(mapped_segment, phdr->p_filesz)) {
             if (g_enable_logging && g_log_path[0]) {
                 write_log(g_log_path, "Failed to decrypt segment data | segment %d\n", i);
@@ -404,10 +432,16 @@ int decrypt_self(int input_file_fd, char **out_data, uint64_t *out_size) {
             munmap(out_buf, output_file_size);
             return DECRYPT_ERROR_FAILED_TO_DECRYPT_SEGMENT_DATA;
         }
+        if (g_enable_logging && g_log_path[0]) {
+            write_log(g_log_path, "[selfpager] seg %d: mlock ok, copying out", i);
+        }
 
         memcpy((uint8_t *)out_buf + phdr->p_offset, mapped_segment, phdr->p_filesz);
 
         munmap(mapped_segment, phdr->p_filesz);
+        if (g_enable_logging && g_log_path[0]) {
+            write_log(g_log_path, "[selfpager] seg %d: done", i);
+        }
     }
 
     if (version_segment_index != -1) {
