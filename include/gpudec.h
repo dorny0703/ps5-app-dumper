@@ -39,7 +39,13 @@ along with this program; see the file COPYING. If not, see
 static inline int gpudec_proven(unsigned fw) { return fw == 0x1400 || fw == 0x1410; }
 static inline int gpudec_firmware(unsigned fw)
 {
-    return gpudec_proven(fw) || fw == 0x1420 || fw == 0x1422 || fw == 0x1423 || fw == 0x1440 || fw == 0x1442;
+    /* 14.42 removed 2026-12-28: proven to panic the console on main-exe (eboot.bin)
+       Load step; .prx up to 1.8 MB load fine, eboot.bin ~2.2 MB does not.
+       Upstream README predicted this ("From 14.42 on, where it crashed the
+       console in a test, files are copied but executables stay encrypted").
+       Keep 14.42 out of the whitelist so FLAT copy succeeds without GPU decrypt;
+       put it back once scene publishes a 14.42-tested GPU path. */
+    return gpudec_proven(fw) || fw == 0x1420 || fw == 0x1422 || fw == 0x1423 || fw == 0x1440;
 }
 
 /* 1 on a firmware the method may be used on */
