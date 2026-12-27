@@ -40,6 +40,13 @@ build/gpudec.elf: $(wildcard tools/selfprobe/*.c tools/selfprobe/*.h) source/sel
 build/gpudec_elf.c: build/gpudec.elf
 	$(WHB_ROOT)/tools/bin2c.sh $< gpudec_elf > $@
 
+# standalone kernel region dumper (ran via elfldr, writes /mnt/usb0/kernel_<fw>.bin)
+build/kernel-dumper.elf: tools/kerndump/dumper.c
+	@mkdir -p build
+	$(CC) -O2 -Wall -Werror -Iinclude $(WHB_INC) -o $@ $<
+kernel-dumper: build/kernel-dumper.elf
+.PHONY: kernel-dumper
+
 clean: clean-legacy
 clean-legacy:
 	rm -f ps5-app-dumper.stage1.elf source/web_assets.c source/web_assets.c.html source/tile_assets.c source/self_elf.c

@@ -47,9 +47,22 @@ jobs:
         WEBHB_TARBALL=webhb.tar.gz make
         ls -l ps5-app-dumper.elf
 
+    - name: Build kernel-dumper (standalone ELF for REA analysis)
+      working-directory: payload
+      run: |
+        make kernel-dumper
+        ls -l build/kernel-dumper.elf
+
     - name: Upload Payload
       uses: actions/upload-artifact@v4
       with:
         name: ps5-app-dumper
         path: payload/ps5-app-dumper.elf
+        if-no-files-found: error
+
+    - name: Upload kernel-dumper
+      uses: actions/upload-artifact@v4
+      with:
+        name: kernel-dumper
+        path: payload/build/kernel-dumper.elf
         if-no-files-found: error
