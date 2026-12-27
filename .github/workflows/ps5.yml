@@ -1,0 +1,54 @@
+name: PS5
+
+on:
+  push:
+    paths-ignore:
+      - "**/*.md"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+
+    - name: Checkout SDK (master has 14.40/14.42)
+      uses: actions/checkout@v4
+      with:
+        repository: ps5-payload-dev/sdk
+        path: sdk
+
+    - name: Setup SDK
+      working-directory: sdk
+      run: |
+        sudo apt update
+        sudo apt install -y clang-18 lld-18
+        make DESTDIR=${{ runner.tool_cache }}/ps5-payload-sdk clean install
+        echo PS5_PAYLOAD_SDK=${{ runner.tool_cache }}/ps5-payload-sdk >> $GITHUB_ENV
+
+    - name: Checkout Payload
+      uses: actions/checkout@v4
+      with:
+        path: payload
+
+    - name: Fetch webhb tarball (from webhb.lock)
+      working-directory: payload
+      run: |
+        # Read url from webhb.lock and fetch to a local tarball so the Makefile
+        # does not need network from inside get-webhb.sh.
+        WEBHB_URL=$(sed -n 's/^url=//p' webhb.lock | head -1)
+        echo "webhb url: $WEBHB_URL"
+        curl -fL -o webhb.tar.gz "$WEBHB_URL"
+        ls -l webhb.tar.gz
+
+    - name: Build Payload
+      working-directory: payload
+      run: |
+        WEBHB_TARBALL=webhb.tar.gz make
+        ls -l ps5-app-dumper.elf
+
+    - name: Upload Payload
+      uses: actions/upload-artifact@v4
+      with:
+        name: ps5-app-dumper
+        path: payload/ps5-app-dumper.elf
+        if-no-files-found: error
