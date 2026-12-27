@@ -30,15 +30,16 @@ jobs:
       with:
         path: payload
 
-    - name: Fetch webhb tarball (from webhb.lock)
+    - name: Fetch webhb tarball from upstream v2.10 release
       working-directory: payload
       run: |
-        # Read url from webhb.lock and fetch to a local tarball so the Makefile
-        # does not need network from inside get-webhb.sh.
-        WEBHB_URL=$(sed -n 's/^url=//p' webhb.lock | head -1)
-        echo "webhb url: $WEBHB_URL"
-        curl -fL -o webhb.tar.gz "$WEBHB_URL"
+        # webhb.lock url is a private release; grab the tarball from the
+        # app-dumper upstream v2.10 release instead.
+        gh release download v2.10 -R EchoStretch/ps5-app-dumper \
+          -p 'webhb-0.4.1.tar.gz' -O webhb.tar.gz
         ls -l webhb.tar.gz
+      env:
+        GH_TOKEN: ${{ github.token }}
 
     - name: Build Payload
       working-directory: payload
