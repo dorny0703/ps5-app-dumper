@@ -39,13 +39,15 @@ along with this program; see the file COPYING. If not, see
 static inline int gpudec_proven(unsigned fw) { return fw == 0x1400 || fw == 0x1410; }
 static inline int gpudec_firmware(unsigned fw)
 {
-    /* 14.42 removed 2026-12-28: proven to panic the console on main-exe (eboot.bin)
-       Load step; .prx up to 1.8 MB load fine, eboot.bin ~2.2 MB does not.
-       Upstream README predicted this ("From 14.42 on, where it crashed the
-       console in a test, files are copied but executables stay encrypted").
-       Keep 14.42 out of the whitelist so FLAT copy succeeds without GPU decrypt;
-       put it back once scene publishes a 14.42-tested GPU path. */
-    return gpudec_proven(fw) || fw == 0x1420 || fw == 0x1422 || fw == 0x1423 || fw == 0x1440;
+    /* 14.42 added back 2026-12-28: Codevena PR #46 (upstream open PR) reports
+       console-tested retail 14.42 success on PS4 title Cuphead — 14/14
+       executables decrypted with matching SHA-256. The earlier panic in our
+       E1 attempt was with pre-v1.06 kstuff; retry with kstuff-ng v1.06's
+       kstuff-14xx.elf (sha256 4774ca67...) and ShadowMount+. The pager
+       table offset (DATA_BASE + 0xE13E00) is the same as 14.40, see
+       selfpager.c case 0x1442. PS5 title (as opposed to PS4 title) still
+       unverified by scene — may still panic. */
+    return gpudec_proven(fw) || fw == 0x1420 || fw == 0x1422 || fw == 0x1423 || fw == 0x1440 || fw == 0x1442;
 }
 
 /* 1 on a firmware the method may be used on */
