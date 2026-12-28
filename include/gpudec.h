@@ -39,15 +39,30 @@ along with this program; see the file COPYING. If not, see
 static inline int gpudec_proven(unsigned fw) { return fw == 0x1400 || fw == 0x1410; }
 static inline int gpudec_firmware(unsigned fw)
 {
-    /* 14.42 added back 2026-12-28: Codevena PR #46 (upstream open PR) reports
-       console-tested retail 14.42 success on PS4 title Cuphead — 14/14
-       executables decrypted with matching SHA-256. The earlier panic in our
-       E1 attempt was with pre-v1.06 kstuff; retry with kstuff-ng v1.06's
-       kstuff-14xx.elf (sha256 4774ca67...) and ShadowMount+. The pager
-       table offset (DATA_BASE + 0xE13E00) is the same as 14.40, see
-       selfpager.c case 0x1442. PS5 title (as opposed to PS4 title) still
-       unverified by scene — may still panic. */
-    return gpudec_proven(fw) || fw == 0x1420 || fw == 0x1422 || fw == 0x1423 || fw == 0x1440 || fw == 0x1442;
+    /* 14.42 removed again 2026-12-28 (E4-safe-nptxo): scene bisect in
+       EchoStretch/ps5-app-dumper PR #46 by DBMshark (PS5 Pro retail) and
+       nullpager (PS5 standard retail disc) pinpointed the panic root cause.
+       Codevena self-closed PR #46 after this bisect confirmed PS5 title
+       eboot.bin cannot decrypt on 14.42 regardless of kstuff/SMP version.
+
+       Root cause: 14.42 enforces hardware NPTXO (No Pager Table eXecute Only)
+       on PS5 app eboot.bin (ELF ptype=0x4) seg 0 (flags=1, --X). A single
+       16 KB mmap_self + mlock at off=0 of seg 0 panics instantly with 8 GB
+       flex free. PRX files (ptype=0x5) have XO=no (bit 58 clear) in PTE and
+       are not affected — that is why PS4 titles and all .prx/.sprx succeed,
+       and PS5 app eboot.bin does not.
+
+       CRITICAL: nullpager reports two back-to-back hard panics on this path
+       corrupted internal storage into Safe Mode Option 8 (reinstall). Our
+       own E1 (12-27) and E3 (12-28) attempts on PS5 titles both panicked
+       — we are at 2 panics, do not retry on 14.42 until scene publishes an
+       NPTXO workaround.
+
+       Scene evidence lives at github.com/EchoStretch/ps5-app-dumper issue 46.
+       PS4 titles (ptype=0x4 but no NPTXO layout) + PRX still work on 14.42
+       via the 14.40 pager table; only the executables list of the PS5 app
+       needs decryption skipped. The FLAT copy path is untouched. */
+    return gpudec_proven(fw) || fw == 0x1420 || fw == 0x1422 || fw == 0x1423 || fw == 0x1440;
 }
 
 /* 1 on a firmware the method may be used on */

@@ -19,6 +19,6 @@ along with this program; see the file COPYING. If not, see
 
 /* Also ends up in the name a copy of this payload is stored under, see
    whb_elf_name(). */
-#define DUMPER_VERSION "2.10.1-fw1442-E3-codevena"
+#define DUMPER_VERSION "2.10.1-fw1442-E4-safe-nptxo"
 
 #endif /* VERSION_H */
