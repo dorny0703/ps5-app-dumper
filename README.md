@@ -2,7 +2,7 @@
 
 **PS5 App Dumper**
 
-A small utility to dump PS5 application files from the console's `pfsmnt` to a connected USB storage device. This project builds into an ELF payload that runs on the PS5 and copies the app files to a mounted USB drive — **it does not support network transfers**.
+A small utility to dump PS5 application files from the console's `pfsmnt` to a USB drive, to the console's own storage, or **over the network to a shared folder (SMB)** on a PC or NAS. This project builds into an ELF payload that runs on the PS5.
 
 Since v1.11 the payload also serves a **web interface**. Start it once, then drive the dump from your phone or PC: pick the running title, pick the drive, change the settings and watch the progress live. The game keeps running the whole time.
 
@@ -10,7 +10,7 @@ Since v1.11 the payload also serves a **web interface**. Start it once, then dri
 
 ## Important note
 
-This tool **only dumps to USB**. The web interface controls the dump over the network, but the files themselves are always written to a drive attached to the console. It does **not** stream or transfer dumps over the network.
+Dumps go to a USB drive, to the console's own storage, or over the network to a **shared folder (SMB)** on a PC or NAS - see *Network shares* below. Without the web interface (`enable_webui = 0`) only a USB drive is used.
 
 ---
 
@@ -18,10 +18,10 @@ This tool **only dumps to USB**. The web interface controls the dump over the ne
 
 ![Web UI](docs/webui.png)
 
-1. Plug in the USB drive and start the payload (see *Usage* below). A notification shows the address, for example `http://192.168.1.42:8081`.
+1. Plug in a USB drive, unless you dump to the console or a network share, and start the payload (see *Usage* below). A notification shows the address, for example `http://192.168.1.42:8081`.
 2. Open that address in any browser on the same network — a phone or PC works well, or the console's own browser.
 3. Press **Start** on a title, or launch the game on the console yourself. The game that is up appears as a card at the top of the list.
-4. Once it shows up under **Running**, choose the destination drive and press **Start dump**.
+4. Once it shows up under **Running**, choose the destination and press **Start dump**. Network shares are added once under *Menu > Settings > Network shares*.
 
 The page shows every mounted title with its name, icon and version, the size of the selected title against the free space on each drive, the live transfer rate with an ETA, and the full log output. Settings changed in the page are written straight to `config.ini`.
 
@@ -41,9 +41,26 @@ Before a dump starts, single or queued, its size is compared with the free space
 
 **Already dumped:** a title with a finished dump anywhere the *Dumps* page looks carries a **DUMPED** badge, one with only a dump that was cut short **UNFINISHED**; hover it for the folder.
 
-**Installing:** a title the console is still downloading shows **INSTALLING nn%** and cannot be dumped yet - a dump would have holes. Below 100 % for good is normal: the console only fetches the PlayGo chunks it wants (its languages and region), and such a title shows how many and is dumped as it is. Files of chunks that were never fetched are left out, as reading them can hang the console; when it cannot be told which files those are, 14.10 refuses the dump. Whether an install is still running is told by the install bitmap changing; the shell's PlayGo status is only trusted for which chunks are wanted, since it is not always updated after an install.
+**Installing:** a title the console is still downloading shows **INSTALLING nn%** and cannot be dumped yet - a dump would have holes. Below 100 % for good is normal: the console only fetches the PlayGo chunks it wants (its languages and region), and such a title shows how many and is dumped as it is. Files of chunks that were never fetched are left out, as reading them can hang the console; for a PS4 game its update is looked at as well. When it cannot be told which files those are, 14.xx refuses the dump. Whether an install is still running is told by the install bitmap changing; the shell's PlayGo status is only trusted for which chunks are wanted, since it is not always updated after an install.
 
-**DLC:** every title shows how many DLC are installed for it; hover the badge for their names and sizes. Most of them only unlock content that is in the game already - the console never mounts those, there is nothing to dump, and they keep working for a dump started on the same console. DLC with content of their own are mounted while the game runs and are dumped with it, each as a folder of its own next to the game's (`dump_dlc`, on by default). **Dump DLC** on the running game's card dumps them alone, next to a dump made before: with one it starts at once, with several (or one that is dumped already) a list on the card picks which; a picked DLC that is there already is replaced.
+**DLC:** every title shows how many DLC are installed for it; hover the badge for their names and sizes. Most of them only unlock content that is in the game already - the console never mounts those, so there are no files to dump, and they keep working for a dump started on the same console. With packages as output they can get one of their own, see *Packages (fPKG)*. DLC with content of their own are mounted while the game runs and are dumped with it, each as a folder of its own next to the game's (`dump_dlc`, on by default). **Dump DLC** on the running game's card dumps them alone, next to a dump made before: with one it starts at once, with several (or one that is dumped already) a list on the card picks which; a picked DLC that is there already is replaced.
+
+**Packages (fPKG):** with *PS4 output* or *PS5 output* set to **fPKG** a game is dumped straight into a package to install, instead of a folder. The package is written while the game runs, without an uncompressed copy, so it takes about the space of the installed game. The game is closed for decrypting, then the executables are added and the package is checked. What comes with it:
+
+    [Game]-[CUSA01234]/
+        [Game]-[CUSA01234].pkg
+        Updates/[Game]-[CUSA01234]-[v01.01].pkg
+        DLC/UP0000-CUSA01234_00-SOMEDLC000000000.pkg
+
+A game with neither is just the `.pkg`. Good to know:
+
+* **Updates:** a PS4 update is merged into the game's package, or one of its own with *PS4 update* on **Separate**. That one only goes over the game package from the same dump, so keep the two together. A PS5 update is always merged: the console does not keep it apart.
+* **DLC** become packages too. One that cannot be packed, with an encrypted executable for example, is dumped as a folder.
+* **DLC that only unlock something** get a small package when the console lists them as owned (*Unlock-only DLC*, on by default). For that the console's licence database is read, never changed; switch it off if it causes trouble on your firmware. These packages are new and not tested in a game yet.
+* It needs *Decrypt executables*, always signs them as FSELF, and cannot write to a network share.
+* A PS4 game that is only partly installed is refused. For a PS5 game the missing files are left out, and it may still list languages it has no files for.
+* Interrupted while decrypting? Start the game and the dump again, and it goes on from there.
+* The packages install on a console with kstuff loaded. **Tested on 14.10 only**, with PS4 and PS5 games. On 14.42 a PS5 game's eboot.bin stays encrypted, so there is no package of one. Keep the original until the package has proven itself.
 
 **When the payload is not running:** the PS5 browser keeps a copy of the page (HTML5 application cache), so the home-screen shortcut opens it even then. The page says that the dumper is not running and reconnects by itself once it is. If Payload Manager (pldmgr) is running on the console and has a ps5-app-dumper ELF in its payload list (any file name starting with `ps5-app-dumper`), the page offers a button that asks it to start the dumper. Nothing depends on this: without pldmgr the button simply is not there. After updating the payload the cached page refreshes itself on the next visit.
 
@@ -69,11 +86,13 @@ Before a dump starts, single or queued, its size is compared with the free space
 
   * Repository: [https://github.com/ps5-payload-dev/pacbrew-repo](https://github.com/ps5-payload-dev/pacbrew-repo)
 
-* A PS5 able to run payloads (Jailbroken 1.00 - 13.60). From 14.00 on, decrypting the usual way crashes the console. **14.00 - 14.40** have a method of their own (experimental: worked for PS5 and PS4 games on **14.00** and **14.10**, and for one PS5 game on **14.40**; the others are **untested** and may crash): it closes the game after the copy, and says when the PS5 has to be restarted. From 14.42 on, where it crashed the console in a test, files are copied but **executables stay encrypted**.
+* A PS5 able to run payloads (Jailbroken 1.00 - 13.60). From 14.00 on, decrypting the usual way crashes the console. **14.00 - 14.40** have a method of their own (experimental: worked for PS5 and PS4 games on **14.00** and **14.10**, and for one PS5 game on **14.40**; the others are **untested** and may crash): it closes the game after the copy, and says when the PS5 has to be restarted. On **14.42** it works for PS4 games and for the modules (prx, sprx) of PS5 games; the **eboot.bin of a PS5 game stays encrypted** there, as loading it crashes the console, so such a dump is INCOMPLETE. On anything newer, files are copied but **executables stay encrypted**.
 
   * The web interface and what came with it - starting titles, the home-screen shortcut, replacing a running copy - have been tested on firmware **5.10** and **12.00**. They go through system services that differ between firmwares, so other versions may behave differently; the dump itself does not depend on them.
 
-* A USB drive formatted and mounted on the PS5 (the dumper writes files to the USB).
+* Somewhere to dump to: a USB drive formatted and mounted on the PS5, enough room on the console, or a shared folder on the network.
+
+* To build it: `libsmb2` for the SDK, from pacbrew-repo.
 
 * **elfldr.elf** — all delivery methods require `elfldr.elf` running on the PS5 to accept and execute incoming payloads. Download: [https://github.com/ps5-payload-dev/elfldr/releases/tag/v0.21](https://github.com/ps5-payload-dev/elfldr/releases/tag/v0.21). On 14.xx use [v0.28](https://github.com/ps5-payload-dev/elfldr/releases/tag/v0.28) or newer.
 
@@ -84,7 +103,7 @@ Every dump gets a list of SHA-256 checksums next to its folder, `<folder>.sha256
 
     python3 tools/verify-dumps/verify-dumps.py FOLDER_WITH_DUMPS
 
-It reports files that are different, missing, still encrypted or could not be copied, and changes nothing. The dumper itself calls a dump with such files **INCOMPLETE**. On 14.00 - 14.40, when all files were copied and only executables are still encrypted, starting the dump again resumes it: just those are decrypted. A dump that was cut short while copying is removed and done again; anything else is only replaced after asking, and the queue skips it. An executable the log says **cannot be checked** is decrypted, but its original had debug data that games do not include, so the SHA-256 in its header can never match; that is no sign of a fault. **Not verified** means it does not match for no known reason. Dumps made without a list only get a quick check; `--make` writes a list from the files as they are, to check later copies against.
+It reports files that are different, missing, still encrypted or could not be copied, and changes nothing. The dumper itself calls a dump with such files **INCOMPLETE**. On 14.00 - 14.42, when all files were copied and only executables are still encrypted, starting the dump again resumes it: just those are decrypted. The eboot.bin of a PS5 game on 14.42 is the exception: it cannot be decrypted there, so a dump that lacks only that is not resumed, and the queue skips it. A dump that was cut short while copying is removed and done again; anything else is only replaced after asking, and the queue skips it. An executable the log says **cannot be checked** is decrypted, but its original had debug data that games do not include, so the SHA-256 in its header can never match; that is no sign of a fault. **Not verified** means it does not match for no known reason. Dumps made without a list only get a quick check; `--make` writes a list from the files as they are, to check later copies against.
 
 ## Building
 
@@ -114,7 +133,7 @@ The web console stands on **webhb**, the web-homebrew core that grew in this rep
 
 ## Usage
 
-Every method needs the USB drive **plugged into the console**. With the web interface the game can be started after the payload; in headless mode (`enable_webui = 0`) the game has to be **running already** when the payload launches.
+A USB drive is only needed when you dump to one, and always in headless mode. With the web interface the game can be started after the payload; in headless mode (`enable_webui = 0`) the game has to be **running already** when the payload launches.
 
 ### Method 1 — Homebrew launcher + webserv
 
@@ -140,7 +159,7 @@ Every method needs the USB drive **plugged into the console**. With the web inte
 
 1. On your PC, run the Netcat GUI (Modded Warfare) to prepare to send the payload.
 
-2. Ensure the USB drive is plugged into the console.
+2. If you dump to a USB drive, make sure it is plugged into the console.
 
 3. Use the Netcat GUI to send the `ps5-app-dumper.elf` payload to the PS5. The payload starts its web interface and reports the address as a notification; open it in a browser to run the dump.
 
@@ -152,7 +171,7 @@ Every method needs the USB drive **plugged into the console**. With the web inte
 
 1. Put `ps5-app-dumper.elf` in the folder where you'll run `socat` from.
 
-2. With the USB drive plugged in, run the following command on your PC with cmd (replace `<ip>` with the PS5 IP address):
+2. Run the following command on your PC with cmd (replace `<ip>` with the PS5 IP address):
 
 ```bash
 socat -t 99999999 - TCP:<ip>:9021 < ps5-app-dumper.elf
@@ -168,11 +187,19 @@ socat -t 99999999 - TCP:<ip>:9021 < ps5-app-dumper.elf
 
 `config.ini` lives in `homebrew/ps5-app-dumper/`, together with the list of known disc titles and `logs/` (a general `dumper.log` plus one log per dump) - on a USB drive, or on the console itself under `/data`. **A drive that carries a `config.ini` wins**: it travels with the stick and can be edited on a PC. Without such a drive the console's copy is used, so settings and the access code survive without anything plugged in; *Menu > Settings > Copy to console* puts the drive's settings there as well. The file is rewritten whenever a setting is changed in the web interface. Files that older versions kept in `<drive>/ps5-app-dumper/` or `<drive>/homebrew/` are moved over automatically.
 
-**Where dumps go:** to the selected destination - a USB drive, or *Console storage* (`/data`) when you choose it; it is never picked automatically while a drive is there, and always keeps 10 GB free. Each kind of destination remembers a dump folder of its own (`dump_subdir`, `dump_subdir_console`, both chosen with *Browse*); a new install defaults to `homebrew/ps5-app-dumper/dumps` on both, an existing `config.ini` keeps what it says. Browsing the console's folders needs the access code, browsing a stick does not. Dumps still go to `<drive>/homebrew/` unless `dump_subdir` says otherwise.
+**Where dumps go:** to the selected destination - a USB drive, a network share, *M.2 Storage* (`/mnt/ext1`, when an M.2 drive is installed), or *Console storage* (`/data`) when you choose it; the M.2 drive is only picked automatically when there is neither a USB drive nor a share, console storage is never picked automatically while a drive is there, and always keeps 10 GB free (unless `check_free_space = 0` is set in `config.ini`, which starts dumps that do not fit). Each kind of destination remembers a dump folder of its own (`dump_subdir` for drives and network shares, `dump_subdir_console`, both chosen with *Browse*); a new install defaults to `homebrew/ps5-app-dumper/dumps` on both, an existing `config.ini` keeps what it says. Browsing the console's folders needs the access code, browsing a stick does not. Dumps still go to `<drive>/homebrew/` unless `dump_subdir` says otherwise.
+
+**Network shares:** *Menu > Settings > Network shares* takes up to eight SMB shares, named `/mnt/smb` and `/mnt/smb0` to `/mnt/smb6`. Enter the address as `\\192.168.1.10\Games` (a folder below the share may follow), a user (`DOMAIN\name` works too, empty for a guest) and the password; *Test* writes, reads and deletes a small file. A connected share shows up under *Destination*. Good to know:
+
+* **Only this dumper sees the shares.** The PS5's kernel has no network file system, so other homebrew, FTP servers and games find nothing under `/mnt/smb`.
+* SMB 2 and 3 only, not SMB 1.
+* When the connection breaks during a dump, it is tried again for about a minute and the copy goes on where it was. After that the dump stops and counts as incomplete.
+* The passwords are stored readable in `/data/homebrew/ps5-app-dumper/smb.ini` on the console. A user made just for this is the safer choice.
+* A share is never picked for *Dump right at launch* while a USB drive is there, but it comes before the console's storage.
 
 ### The dumps you have
 
-*Menu > Dumps* lists every dump the payload can find - on each drive and on the console, in the configured folders or anywhere else within a few levels of the root - with its size and state. **Move** takes one to another folder: within a drive at once, between a drive and the console by copying it, comparing the size, and only then removing the original; a stop or an incomplete copy removes the copy instead and leaves the dump where it was. Nothing else runs meanwhile. Dumps on the console are only listed for devices that have entered the access code.
+*Menu > Dumps* lists every dump the payload can find - on each drive and on the console, in the configured folders or anywhere else within a few levels of the root - with its size and state. On a network share it only looks in `homebrew` and the configured dump folder. **Move** takes one to another folder: within a drive at once, between drives, network shares and the console by copying it, comparing the size, and only then removing the original; a stop or an incomplete copy removes the copy instead and leaves the dump where it was. Nothing else runs meanwhile. Dumps on the console are only listed for devices that have entered the access code.
 
 The list can be shown as cards with each dump's own picture, or as a plain list; tapping a dump's path copies it. **Rename** gives every game dump the plain name (`PPSA01325-app0`) or the one with the game's title behind it (`PPSA01325-app0_ASTRO's_PLAYROOM`, what `folder_titles` does for new dumps); DLC keep their names, and a dump ShadowMount runs a game from is left alone. **Delete** removes a dump for good after a dialog that names it, its folder and its size; like Move it only ever touches a folder that is a dump (our info file next to it, or `sce_sys` / `eboot.bin` inside), never while something is running, and never a folder a game is being played from.
 
@@ -191,13 +218,18 @@ Every dump leaves a small `<folder>.dump-info.json` next to its folder: the titl
 | `enable_webui` | `1` | Serve the web interface instead of dumping right away |
 | `auto_start` | `0` | Dump the running title right at launch; the web UI comes up as well |
 | `web_port` | `8081` | First TCP port tried for the web interface |
-| `dump_subdir` | `homebrew/ps5-app-dumper/dumps` | Folder below a drive's mount point that receives the dump |
+| `dump_subdir` | `homebrew/ps5-app-dumper/dumps` | Folder below a drive or network share that receives the dump |
 | `dump_subdir_console` | `homebrew/ps5-app-dumper/dumps` | The same below `/data`, when dumping to the console itself |
 | `queue_delay` | `30` | Seconds a queued title gets to load before its dump starts, 5-600 |
 | `folder_titles` | `1` | Put the game's title behind its dump folders' names, `PPSA01325-app0_ASTRO's_PLAYROOM`; spaces become `_`, characters a file system may refuse are left out. Dumps named either way are recognised |
 | `enable_decrypter` | `1` | Decrypt SELF/SPRX files while dumping |
 | `enable_elf2fself` | `0` | Re-sign decrypted executables as FSELF |
 | `enable_backport` | `0` | Patch SDK versions down — advanced, may break the dump |
+| `ps4_fpkg` | `0` | PS4 games become a package to install instead of a folder; `split` and `enable_elf2fself` do not apply then |
+| `ps4_update_apart` | `0` | With `ps4_fpkg`: the update is a package of its own instead of merged |
+| `ps5_fpkg` | `0` | PS5 games become a package to install, the update always merged; `enable_elf2fself` does not apply then |
+| `dump_dlc` | `1` | Dump the DLC mounted with a title along with it |
+| `unlock_dlc` | `1` | With packages as output and `dump_dlc`: also make packages of owned DLC that hold no files. `0` leaves the console's licence database alone |
 | `ps4_backport_level` | `4` | PS4 SDK target, 1-6 |
 | `ps5_backport_level` | `1` | PS5 SDK target, 1-10 |
 | `enable_logging` | `1` | Write `logs/dumper.log` and one log per dump in the data folder |
@@ -235,6 +267,7 @@ or from the toast of a build that let them in.
 * PS5 Payload SDK (John Tornblom / pacbrew-repo): [https://github.com/ps5-payload-dev/pacbrew-repo](https://github.com/ps5-payload-dev/pacbrew-repo)
 * PS5-SELF-Pager ( By Idlesauce): [https://github.com/idlesauce/ps5-self-pager](https://github.com/idlesauce/ps5-self-pager)
 * 14.10 decryption, copy checksums and the dump checker: zefie, written with Claude
+* fPKG writer: PS5 Dump Forge, GPL-3.0-or-later (By quer3q, with changes by zefie): [https://github.com/quer3q/ps5-dump-forge](https://github.com/quer3q/ps5-dump-forge)
 * PS5 HW Probe ( By alexmi256): [https://github.com/alexmi256/ps5-hw-probe](https://github.com/alexmi256/ps5-hw-probe)
 * galberik-userland ( By mja00): [https://github.com/mja00/galberik-userland](https://github.com/mja00/galberik-userland)
 * PS4-App-Dumper ( By Alazif @ Scene-Collective): [https://github.com/Scene-Collective/ps4-app-dumper](https://github.com/Scene-Collective/ps4-app-dumper)

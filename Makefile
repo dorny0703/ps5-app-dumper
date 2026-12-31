@@ -15,6 +15,9 @@ WHB_CFLAGS  := -Iinclude
 # make DETAILS=1 logs every step of the 14.xx decryption, for tests
 DEC_FLAGS   := $(if $(DETAILS),,-DDEC_QUIET -s)
 WHB_CFLAGS  += $(DEC_FLAGS)
+# dumps to a PC or a NAS
+include tools/smb.mk
+WHB_CFLAGS  += $(SMB_CFLAGS)
 # A build for testers - a day, a firmware, a list of consoles - is webhb's.
 # The values live in test-build.mk (not in git; test-build.mk.example shows
 # the lines) and are read for `make test-build` only, which puts the ELF into
@@ -28,6 +31,9 @@ WHB_SOURCES := $(filter-out source/web_assets.c source/tile_assets.c source/self
                             $(wildcard source/*.c))
 # the 14.xx decryption helper, a payload of its own that source/gpudec.c starts
 WHB_SOURCES += build/gpudec_elf.c
+# Dump Forge's PS4 package writer, a payload of its own that source/fpkg.c starts
+WHB_SOURCES += build/fpkg_elf.c
+WHB_SOURCES += $(SMB_LIBS)
 # the dumper's pretend console is harness/, which fakes titles and drives too
 WHB_NO_SIM  := 1
 
@@ -46,6 +52,11 @@ build/kernel-dumper.elf: tools/kerndump/dumper.c
 	$(CC) -O2 -Wall -Werror -Iinclude $(WHB_INC) -o $@ $<
 kernel-dumper: build/kernel-dumper.elf
 .PHONY: kernel-dumper
+
+# Built in ps5-dump-forge: ps5/build-helper.sh there, then copied here (assets/fpkg/README.md).
+build/fpkg_elf.c: assets/fpkg/ps4-fpkg-helper.elf
+	@mkdir -p build
+	$(WHB_ROOT)/tools/bin2c.sh $< fpkg_elf > $@
 
 clean: clean-legacy
 clean-legacy:

@@ -249,6 +249,56 @@ int read_npwr_id(const char *npbind_path, char *npwr_out, size_t out_size)
     return -1;
 }
 
+static uint64_t be_get(const unsigned char *p, int bytes)
+{
+    uint64_t v = 0;
+    while (bytes--) v = v << 8 | *p++;
+    return v;
+}
+
+/* The trophy sets an npbind.dat names, at most `max`. Returns how many, 0 when
+   it has none or is damaged.
+   A header of 0x80 bytes (record size at 0x10, record count at 0x18), then the
+   records, each a run of fields: tag, length (16 bit, big endian), value. Tag
+   0x10 is the NPWR id, tag 0x11 the set's number as text. The number is not
+   the record's place: a game can have one set, number 1. */
+int read_npbind_sets(const char *npbind_path, struct npbind_set *sets, int max)
+{
+    unsigned char head[0x80], rec[0x400];
+    int found = 0;
+    FILE *fp = fopen(npbind_path, "rb");
+    if (!fp) return 0;
+
+    if (fread(head, 1, sizeof(head), fp) == sizeof(head) && be_get(head, 4) == 0xD294A018u) {
+        const uint64_t size = be_get(head + 0x10, 8), count = be_get(head + 0x18, 8);
+        for (uint64_t i = 0; size >= 4 && size <= sizeof(rec) && i < count && found < max; i++) {
+            char id[16] = {0};
+            int number = -1;
+            if (fread(rec, 1, size, fp) != size) break;
+            for (size_t at = 0; at + 4 <= size; ) {
+                const unsigned tag = (unsigned)be_get(rec + at, 2);
+                const size_t   len = (size_t)be_get(rec + at + 2, 2);
+                const unsigned char *v = rec + at + 4;
+                if (!tag || len > size - at - 4) break;
+                if (tag == 0x10 && len == 12 && !memcmp(v, "NPWR", 4)) {
+                    size_t k = 4;
+                    while (k < 12 && (isdigit(v[k]) || v[k] == '_')) k++;
+                    if (k == 12) memcpy(id, v, 12);     /* it goes into a path */
+                } else if (tag == 0x11 && len && isdigit(v[0])) {
+                    number = v[0] - '0';
+                    if (len > 1 && isdigit(v[1])) number = number * 10 + v[1] - '0';
+                }
+                at += 4 + len;
+            }
+            if (!id[0] || number < 0) continue;
+            memcpy(sets[found].id, id, sizeof(id));
+            sets[found++].number = number;
+        }
+    }
+    fclose(fp);
+    return found;
+}
+
 #define BUF_SIZE 0x800000
 
 typedef struct async_result {
@@ -302,6 +352,7 @@ static int fs_ncopy(int fd_in, int fd_out, size_t size, SHA256_CTX *sum)
 }
 
 int copy_stalled = 0;
+int (*copy_target_gone)(const char *path) = NULL;
 
 /* Waits for one transfer, but not for ever: a file whose data the console does
    not have can leave a read pending for good. 0 when it is over, -1 when it is
@@ -468,7 +519,7 @@ cleanup:
 
 int copy_failed_count = 0;
 
-static void copy_failed(const char *src, long long size, int err)
+void copy_failed(const char *src, long long size, int err)
 {
     __atomic_fetch_add(&copy_failed_count, 1, __ATOMIC_RELAXED);
     write_log(g_log_path, "Copy FAILED: %s (%lld bytes, errno %d%s)", src, size, err, err ? "" : ": short read");
@@ -709,6 +760,19 @@ void copy_dir_recursive_tracked(const char *src, const char *dst)
     if (pool) small_finish(pool);
 }
 
+copy_loose_t *copy_loose = NULL;
+
+static int loose_file(const char *path)
+{
+    unsigned char h[4] = {0};
+    if (strstr(path, "/sce_sys/")) return 1;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 1;       /* the copy says what is wrong with it */
+    const ssize_t n = read(fd, h, sizeof(h));
+    close(fd);
+    return n < 0 || is_self_magic(h, (size_t)n);
+}
+
 static void copy_tree(const char *src, const char *dst, small_pool_t *pool)
 {
     DIR *d = opendir(src);
@@ -730,12 +794,20 @@ static void copy_tree(const char *src, const char *dst, small_pool_t *pool)
     while ((dp = readdir(d)) != NULL)
     {
         if (abort_requested() || copy_stalled) break;
+        if (copy_target_gone && (copy_target_gone(dst) || copy_target_gone(src))) {
+            /* every file still to come would fail the same way */
+            if (!copy_failed_count++) sums_fail(dst);
+            write_log(g_log_path, "Copy FAILED: the rest of %s, the network share is gone", src);
+            break;
+        }
         if (!strcmp(dp->d_name, ".") || !strcmp(dp->d_name, "..")) continue;
 
         snprintf(src_path, sizeof(src_path), "%s/%s", src, dp->d_name);
         snprintf(dst_path, sizeof(dst_path), "%s/%s", dst, dp->d_name);
         if (playgo_skip(src_path)) {
             write_log(g_log_path, "Not installed on this console, left out: %s", src_path);
+            if (copy_loose && copy_loose->skipped)
+                fprintf(copy_loose->skipped, "%s\n", src_path + strlen(copy_loose->root) + 1);
             sums_skip(dst_path);
             continue;
         }
@@ -744,6 +816,8 @@ static void copy_tree(const char *src, const char *dst, small_pool_t *pool)
         {
             if (S_ISDIR(st.st_mode))
                 copy_tree(src_path, dst_path, pool);
+            else if (copy_loose && S_ISREG(st.st_mode) && !loose_file(src_path))
+                continue;
             else if (S_ISREG(st.st_mode) && pool && st.st_size < SMALL_FILE)
                 small_add(pool, src_path, dst_path, &st);
             else if (S_ISREG(st.st_mode))

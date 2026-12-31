@@ -23,6 +23,7 @@ along with this program; see the file COPYING. If not, see
 #include <unistd.h>
 
 #include "dump_queue.h"
+#include "fpkg.h"
 #include "dump_library.h"
 #include "dump_job.h"
 #include "dump_store.h"
@@ -253,9 +254,16 @@ static int process_item(int index)
     char dest[384];
     job_dest_path(snap.mount, &g_queue_cfg[index], dest, sizeof(dest));
 
-    if (!snap.replace_existing &&
-        dump_presence(dest, title_id, strncmp(title_id, "CUSA", 4) == 0,
-                      g_queue_cfg[index].split) == DUMP_PRESENT) {
+    dumper_config_t own = g_queue_cfg[index];
+    const int is_ps4 = strncmp(title_id, "CUSA", 4) == 0;
+    fpkg_settings(&own, is_ps4);
+    dump_presence_t there = fpkg_presence(dest, title_id, is_ps4, &own);
+    if (!snap.replace_existing && there == DUMP_LEFT_OUT) {
+        write_log(g_log_path, "Queue: the dump of %s in %s is INCOMPLETE, but the rest cannot be decrypted on this firmware, skipped", title_id, dest);
+        set_item(index, QITEM_SKIPPED, "incomplete in %s, the rest cannot be decrypted on this firmware - skipped", dest);
+        return 0;
+    }
+    if (!snap.replace_existing && there == DUMP_PRESENT) {
         write_log(g_log_path, "Queue: %s is already dumped in %s, skipped", title_id, dest);
         set_item(index, QITEM_SKIPPED, "already dumped in %s - skipped", dest);
         return 0;

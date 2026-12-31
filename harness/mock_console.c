@@ -23,12 +23,14 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <time.h>
+#include <sys/socket.h>
 
 #include "gpudec.h"
 #include "app_scan.h"
 #include "app_launch.h"
 #include "routes.h"
 #include "ps4_dumper.h"
+#include "ps4_parts.h"
 #include "ps5_dumper.h"
 #include "shadowmount.h"
 #include "utils.h"
@@ -104,6 +106,13 @@ static void fill_app(app_entry_t *a, int i)
         a->dlc_count = 2;
         snprintf(a->dlc[0], sizeof(a->dlc[0]), "UP9000-PPSA01234_00-ASTRODLC01000000-ac");
         snprintf(a->dlc[1], sizeof(a->dlc[1]), "UP9000-PPSA01234_00-ASTROBGM00000000-ac");
+        /* HARNESS_DLC=<n>: that many instead */
+        const int more = getenv("HARNESS_DLC") ? atoi(getenv("HARNESS_DLC")) : 0;
+        for (int i = 0; i < more; i++) {
+            if (i >= DLC_MAX) { a->dlc_over = 1; break; }
+            snprintf(a->dlc[i], sizeof(a->dlc[i]), "UP9000-PPSA01234_00-ASTRODLC%08d-ac", i);
+            a->dlc_count = i + 1;
+        }
     }
     a->on_disc = title_on_disc(LIB[i].id);
     a->is_disc = LIB[i].disc;
@@ -313,10 +322,19 @@ static int fake_dump(const char *dir, const char *dest)
     return 0;
 }
 
+/* HARNESS_PARTS=partial: files of the PS4 game are not here and are left out;
+   =unknown: it cannot be told which files that are */
+static int parts(const char *what) { const char *e = getenv("HARNESS_PARTS"); return e && !strcmp(e, what); }
+int ps4_parts_load(const char *app, const char *patch, int split) { (void)app; (void)patch; (void)split; return parts("unknown") ? -1 : 0; }
+int ps4_parts_incomplete(void) { return parts("partial") || parts("unknown"); }
+int ps4_parts_left_out(void) { return parts("partial") ? 3 : 0; }
+uint64_t ps4_parts_bytes(void) { return parts("partial") ? 500u << 20 : 0; }
+
 int dump_ps4_cusa_app(const char *s, const char *dir, const char *patch, const char *dest,
                       int a, int b, int c)
 { (void)s; (void)patch; (void)a; (void)b; (void)c; return fake_dump(dir, dest); }
 
+void dump_dlc_metadata(const char *title_id, const char *dlc_name, const char *dst) { (void)title_id; (void)dlc_name; (void)dst; }
 int dump_dlc_folder(const char *s, const char *name, const char *title_id, const char *dest)
 {
     (void)s; char p[512];
@@ -328,16 +346,24 @@ int dump_dlc_folder(const char *s, const char *name, const char *title_id, const
 }
 
 /* decryption by the GPU is the console's own business; HARNESS_GPUDEC=1 plays
-   its steps, for the page */
+   its steps, for the page; HARNESS_GPUDEC_PARTIAL=1 leaves one file encrypted;
+   HARNESS_RESUME=<n> is what a look for encrypted files finds, -1: it fails */
 int gpudec_available(void) { return getenv("HARNESS_GPUDEC") != NULL; }
+int gpudec_partial(void) { return getenv("HARNESS_GPUDEC_PARTIAL") != NULL; }
 int gpudec_used(void) { return 0; }
 int gpudec_resume(const char *a, const char *d, const char *b, const char *p, gpudec_step_t step, char *e, size_t n)
-{ (void)a; (void)d; (void)b; (void)p; (void)step; (void)e; (void)n; return 1; }
+{
+    (void)a; (void)d; (void)b; (void)p; (void)step;
+    const char *found = getenv("HARNESS_RESUME");
+    if (found && atoi(found) < 0) snprintf(e, n, "the game is another version than the dump");
+    return found ? atoi(found) : 1;
+}
 int gpudec_run(const char *a, const char *d, const char *b, const char *p, int f, gpudec_step_t step, gpudec_result_t *r, char *e, size_t n)
 {
     (void)a; (void)d; (void)b; (void)p; (void)f; (void)e; (void)n;
     memset(r, 0, sizeof(*r));
     r->files = r->good = 44;
+    if (gpudec_partial()) { r->good--; r->left_out = r->encrypted = r->out_of_reach = 1; }
     for (int i = 0; i < 44; i++) { step("Loading the executables - keep the game open", i, 44); usleep(50000); }
     step("Closing the game - if it stays open, close it yourself", 0, 0); sleep(3);
     for (int i = 0; i <= 44; i++) { step("Decrypting - stay on the home screen", i, 44); usleep(50000); }
@@ -345,6 +371,26 @@ int gpudec_run(const char *a, const char *d, const char *b, const char *p, int f
     return 0;
 }
 
+/* the package writer: HARNESS_FPKG_HELPER names a ps4-fpkg-helper built for this
+   machine, which then really runs (FPKG_WORK tells it where GPUDEC_WORK is) */
+int unpfs_loose, ps4_trophies_locked;
+const unsigned char fpkg_elf[] = {0};
+const size_t fpkg_elf_len = 0;
+int elfldr_start(const unsigned char *elf, size_t len, char *err, size_t n)
+{
+    (void)elf; (void)len;
+    const char *helper = getenv("HARNESS_FPKG_HELPER");
+    int s[2];
+    if (!helper || socketpair(AF_UNIX, SOCK_STREAM, 0, s)) { snprintf(err, n, "elfldr does not answer on port 9021"); return -1; }
+    pid_t pid = fork();
+    if (pid == 0) { setenv("FPKG_WORK", GPUDEC_WORK, 1); dup2(s[1], 1); close(s[0]); close(s[1]); execl(helper, helper, (char *)NULL); _exit(127); }
+    close(s[1]);
+    if (pid < 0) { close(s[0]); snprintf(err, n, "it could not be started"); return -1; }
+    return s[0];
+}
+
+uint64_t dump_room;
+void ps5_copy_appmeta(const char *id, const char *dst, const char *log) { (void)id; (void)dst; (void)log; }
 int dump_ps5_ppsa_app(const char *s, const char *dir, const char *dest, int a, int b, int c)
 { (void)s; (void)a; (void)b; (void)c; return fake_dump(dir, dest); }
 

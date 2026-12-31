@@ -26,9 +26,11 @@ along with this program; see the file COPYING. If not, see
 #include <sys/mman.h>
 #include <sys/elf64.h>
 
+#include "spelling.h"
 #include "utils.h"
 #include "decrypt.h"
 #include "ps4_backport.h"
+#include "ps4_parts.h"
 #include "ps5_backport.h"
 #include "elf2fself.h"
 #include "selfpager.h"
@@ -265,6 +267,10 @@ static int decrypt_and_process_all(const char *input_dir, const char *output_dir
         if (strcasecmp(ext, ".elf") && strcasecmp(ext, ".self") &&
             strcasecmp(ext, ".prx") && strcasecmp(ext, ".sprx") &&
             strcasecmp(ext, ".bin")) continue;
+
+        spelling_fix(out_path);     /* over the encrypted one, not next to it */
+        /* left out of the dump: it is not on the console, and opening it could hang */
+        if (is_ps4 && ps4_parts_has_holes(in_path) && !file_exists(out_path)) continue;
 
         /* PROGRESS */
         char msg[512];

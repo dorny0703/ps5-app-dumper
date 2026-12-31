@@ -17,6 +17,7 @@ along with this program; see the file COPYING. If not, see
 #ifndef UTILS_H
 #define UTILS_H
 
+#include <stdio.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <pthread.h>
@@ -28,12 +29,26 @@ along with this program; see the file COPYING. If not, see
 #include "sha256.h"
 
 int read_npwr_id(const char *npbind_path, char *npwr_out, size_t out_size);
+
+/* One trophy set of an npbind.dat: its NPWR id, and the number its file goes
+   by (trophyNN). */
+struct npbind_set {
+    char id[16];
+    int  number;
+};
+int read_npbind_sets(const char *npbind_path, struct npbind_set *sets, int max);
 int fs_copy_file(const char *src, const char *dst);
 /* size bytes of src from src_off on, to the start of dst; sum may be NULL. When
    it fails with copy_stalled set, neither file may be closed. */
 int fs_copy_range(int src, off_t src_off, int dst, size_t size, SHA256_CTX *sum);
 int copy_file_track(const char *src, const char *dst);
+/* logs and counts a file that did not get into the dump */
+void copy_failed(const char *src, long long size, int err);
 void copy_dir_recursive_tracked(const char *src, const char *dst);
+/* While it is set only sce_sys and the executables are copied, and the files
+   left out for playgo_skip() are written to it, one a line, as below its root. */
+typedef struct { FILE *skipped; const char *root; } copy_loose_t;
+extern copy_loose_t *copy_loose;
 void size_walker(const char *path, size_t *acc);
 void tree_walker(const char *path, size_t *acc, size_t *files);
 long long copy_eta(uint64_t total);
@@ -44,6 +59,8 @@ extern size_t total_bytes_copied;
 extern size_t folder_files;         /* files of the running dump, 0 when not counted */
 extern size_t files_copied;
 extern int    copy_stalled;         /* a read or write never came back: only a restart helps */
+/* says whether the place a path is in went away for good (smbfs.c), NULL: never */
+extern int  (*copy_target_gone)(const char *path);
 extern int    copy_failed_count;    /* files the running dump could not copy whole */
 extern char current_copied[256];
 extern int progress_thread_run;
@@ -74,14 +91,20 @@ typedef struct {
     int  enable_elf2fself;
     int  enable_logging;
     int  split;                /* 0-3, PS4 only */
+    int  ps4_fpkg;             /* 1 -> a PS4 game becomes a package, not a folder */
+    int  ps5_fpkg;             /* the same of a PS5 game */
+    int  fpkg;                 /* the one of the two that goes for the title: fpkg_settings() */
+    int  ps4_update_apart;     /* 1 -> with ps4_fpkg: the update is a package of its own */
     int  enable_webui;         /* 1 -> serve the web UI instead of dumping right away */
     int  web_port;
     int  auto_start;           /* 1 -> legacy behaviour: dump the running app and exit */
     char dump_subdir[64];      /* dump folder below a drive's mount point */
     char dump_subdir_console[64]; /* the same below /data, the console's own storage */
     int  queue_delay;          /* seconds a queued title gets to load before its dump */
+    int  unlock_dlc;           /* 1 -> packages for owned DLC without files, by the licence database */
     int  dump_dlc;             /* 1 -> the DLC mounted with a title go along with it   */
     int  folder_titles;        /* 1 -> the game's title behind its dump folders' names */
+    int  check_free_space;     /* 0 -> start a dump that does not fit, config.ini only  */
 } dumper_config_t;
 
 /* ------------------------------------------------------------------ */
