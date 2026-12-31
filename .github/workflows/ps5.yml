@@ -17,13 +17,29 @@ jobs:
         repository: ps5-payload-dev/sdk
         path: sdk
 
-    - name: Setup SDK
+    - name: Install pacbrew homebrew libs (libsmb2 etc) to /opt/ps5-payload-sdk
+      # v2.10.6 needs libsmb2 (tools/smb.mk). pacbrew-repo v0.41.1 ships prebuilt
+      # libs under opt/ps5-payload-sdk/target/user/homebrew/. We unpack those
+      # BEFORE building the SDK so the SDK install (next step) only touches its
+      # own files and leaves target/user/homebrew intact. Only extract the homebrew
+      # subtree, not the pacbrew tarball's own (older) SDK copy.
+      run: |
+        curl -sSL -o /tmp/ps5-pacbrew.tar.gz \
+          https://github.com/ps5-payload-dev/pacbrew-repo/releases/download/v0.41.1/ps5-payload-dev.tar.gz
+        sudo mkdir -p /opt/ps5-payload-sdk
+        sudo tar -xzf /tmp/ps5-pacbrew.tar.gz -C / opt/ps5-payload-sdk/target/user/homebrew
+        test -f /opt/ps5-payload-sdk/target/user/homebrew/lib/libsmb2.a
+        ls -l /opt/ps5-payload-sdk/target/user/homebrew/lib/libsmb2.a
+
+    - name: Setup SDK (install to /opt/ps5-payload-sdk so libsmb2 is on the same prefix)
       working-directory: sdk
       run: |
         sudo apt update
         sudo apt install -y clang-18 lld-18
-        make DESTDIR=${{ runner.tool_cache }}/ps5-payload-sdk clean install
-        echo PS5_PAYLOAD_SDK=${{ runner.tool_cache }}/ps5-payload-sdk >> $GITHUB_ENV
+        sudo make DESTDIR=/opt/ps5-payload-sdk clean install
+        echo PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk >> $GITHUB_ENV
+        test -f /opt/ps5-payload-sdk/target/user/homebrew/lib/libsmb2.a
+        test -f /opt/ps5-payload-sdk/toolchain/prospero.mk
 
     - name: Checkout Payload
       uses: actions/checkout@v4
